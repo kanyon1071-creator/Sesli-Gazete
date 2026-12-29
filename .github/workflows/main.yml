@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Proje dosyalarini olustur
         run: |
-          mkdir -p proje/app/src/main/assets proje/app/src/main/java/com/sesligazete/app
+          mkdir -p proje/app/src/main/assets proje/app/src/main/res/drawable proje/app/src/main/java/com/sesligazete/app
           cp index.html proje/app/src/main/assets/index.html
           cat > proje/settings.gradle <<'SON'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -29,8 +29,8 @@ jobs:
                   applicationId 'com.sesligazete.app'
                   minSdk 24
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 3
+                  versionName '1.2'
               }
           }
           SON
@@ -38,7 +38,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
             <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
-            <application android:label="Sesli Gazete" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+            <application android:label="Sesli Gazete" android:icon="@drawable/ikon" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true"
                   android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
                 <intent-filter>
@@ -48,6 +48,14 @@ jobs:
               </activity>
             </application>
           </manifest>
+          SON
+          cat > proje/app/src/main/res/drawable/ikon.xml <<'SON'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#C4141B" android:pathData="M24,4h60q20,0 20,20v60q0,20 -20,20h-60q-20,0 -20,-20v-60q0,-20 20,-20z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M22,28h46v52h-46z"/>
+            <path android:fillColor="#C4141B" android:pathData="M28,35h34v9h-34zM28,50h15v13h-15zM47,50h15v4h-15zM47,59h15v4h-15zM28,68h34v4h-34z"/>
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M76,42q8,12 0,24M85,34q14,20 0,40"/>
+          </vector>
           SON
           cat > proje/app/src/main/java/com/sesligazete/app/MainActivity.java <<'SON'
           package com.sesligazete.app;
@@ -99,7 +107,37 @@ jobs:
                   kok.addView(ana);
                   kok.addView(tarayici);
                   setContentView(kok);
+                  sayfaYukle();
+              }
+
+              private static final String GUNCELLE_ADRES = "__GUNCELLE_ADRES__";
+
+              private void sayfaYukle() {
+                  java.io.File dosya = new java.io.File(getFilesDir(), "index.html");
+                  try {
+                      if (dosya.exists() && dosya.lastModified() < getPackageManager()
+                              .getPackageInfo(getPackageName(), 0).lastUpdateTime) {
+                          dosya.delete();
+                      }
+                      if (dosya.exists()) {
+                          try (java.io.InputStream in = new java.io.FileInputStream(dosya)) {
+                              ana.loadDataWithBaseURL("file:///android_asset/index.html", metinOku(in),
+                                      "text/html", "UTF-8", null);
+                              return;
+                          }
+                      }
+                  } catch (Exception e) {
+                      android.util.Log.w("SesliGazete", e);
+                  }
                   ana.loadUrl("file:///android_asset/index.html");
+              }
+
+              private static String metinOku(java.io.InputStream in) throws java.io.IOException {
+                  java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                  byte[] b = new byte[8192];
+                  int n;
+                  while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                  return out.toString("UTF-8");
               }
 
               private WebView yeni() {
@@ -116,6 +154,69 @@ jobs:
                       tts.setLanguage(Locale.forLanguageTag(dil));
                       tts.setSpeechRate(hiz);
                       tts.speak(metin, TextToSpeech.QUEUE_ADD, null, "s");
+                  }
+
+                  @JavascriptInterface
+                  public void haberAl() {
+                      new Thread(() -> {
+                          String veri = "";
+                          try {
+                              java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                                      "https://www.trthaber.com/sondakika_articles.rss").openConnection();
+                              c.setConnectTimeout(10000);
+                              c.setReadTimeout(10000);
+                              c.setRequestProperty("User-Agent", "Mozilla/5.0 SesliGazete");
+                              try (java.io.InputStream in = c.getInputStream()) {
+                                  java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                                  byte[] b = new byte[8192];
+                                  int n;
+                                  while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                                  veri = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+                              }
+                          } catch (Exception e) {
+                              android.util.Log.w("SesliGazete", e);
+                          }
+                          final String js = "rssGeldi('" + veri + "')";
+                          runOnUiThread(() -> ana.evaluateJavascript(js, null));
+                      }).start();
+                  }
+
+                  @JavascriptInterface
+                  public void guncelle() {
+                      new Thread(() -> {
+                          String sonuc;
+                          try {
+                              java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                                      GUNCELLE_ADRES + "?t=" + System.currentTimeMillis()).openConnection();
+                              c.setConnectTimeout(10000);
+                              c.setReadTimeout(20000);
+                              if (c.getResponseCode() != 200) throw new java.io.IOException("Kod " + c.getResponseCode());
+                              String yeniSayfa;
+                              try (java.io.InputStream in = c.getInputStream()) {
+                                  yeniSayfa = metinOku(in);
+                              }
+                              if (!yeniSayfa.contains("<title>Sesli Gazete</title>") || !yeniSayfa.trim().endsWith("</html>")) {
+                                  throw new java.io.IOException("Dosya eksik");
+                              }
+                              try (java.io.OutputStream out = openFileOutput("index.html", MODE_PRIVATE)) {
+                                  out.write(yeniSayfa.getBytes("UTF-8"));
+                              }
+                              sonuc = "tamam";
+                          } catch (Exception e) {
+                              android.util.Log.w("SesliGazete", e);
+                              sonuc = "hata";
+                          }
+                          final boolean oldu = "tamam".equals(sonuc);
+                          runOnUiThread(() -> {
+                              android.widget.Toast.makeText(MainActivity.this,
+                                      oldu ? "Güncellendi" : "Güncelleme alınamadı",
+                                      android.widget.Toast.LENGTH_LONG).show();
+                              if (oldu) {
+                                  tts.stop();
+                                  sayfaYukle();
+                              }
+                          });
+                      }).start();
                   }
 
                   @JavascriptInterface
@@ -155,6 +256,8 @@ jobs:
               }
           }
           SON
+      - name: Guncelleme adresini yaz
+        run: sed -i "s#__GUNCELLE_ADRES__#https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/index.html#" proje/app/src/main/java/com/sesligazete/app/MainActivity.java
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
