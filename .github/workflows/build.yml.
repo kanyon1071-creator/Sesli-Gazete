@@ -1,0 +1,169 @@
+name: APK derle
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Proje dosyalarini olustur
+        run: |
+          mkdir -p proje/app/src/main/assets proje/app/src/main/java/com/sesligazete/app
+          cp index.html proje/app/src/main/assets/index.html
+          cat > proje/settings.gradle <<'SON'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "SesliGazete"
+          include ':app'
+          SON
+          cat > proje/build.gradle <<'SON'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          SON
+          cat > proje/app/build.gradle <<'SON'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.sesligazete.app'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.sesligazete.app'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          SON
+          cat > proje/app/src/main/AndroidManifest.xml <<'SON'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
+            <application android:label="Sesli Gazete" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          SON
+          cat > proje/app/src/main/java/com/sesligazete/app/MainActivity.java <<'SON'
+          package com.sesligazete.app;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.speech.tts.TextToSpeech;
+          import android.view.View;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.FrameLayout;
+          import java.util.Locale;
+
+          public class MainActivity extends Activity {
+              private WebView ana, tarayici;
+              private TextToSpeech tts;
+
+              @Override
+              protected void onCreate(Bundle kayit) {
+                  super.onCreate(kayit);
+                  tts = new TextToSpeech(this, durum -> {});
+                  ana = yeni();
+                  tarayici = yeni();
+                  tarayici.setVisibility(View.GONE);
+                  tarayici.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          String s = r.getUrl().getScheme();
+                          return !("https".equals(s) || "http".equals(s));
+                      }
+                  });
+                  ana.addJavascriptInterface(new Ses(), "Android");
+                  ana.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          String s = r.getUrl().getScheme();
+                          if ("https".equals(s) || "http".equals(s)) {
+                              tts.stop();
+                              tarayici.loadUrl(r.getUrl().toString());
+                              tarayici.setVisibility(View.VISIBLE);
+                          }
+                          return true;
+                      }
+                  });
+                  FrameLayout kok = new FrameLayout(this);
+                  kok.setFitsSystemWindows(true);
+                  kok.addView(ana);
+                  kok.addView(tarayici);
+                  setContentView(kok);
+                  ana.loadUrl("file:///android_asset/index.html");
+              }
+
+              private WebView yeni() {
+                  WebView w = new WebView(this);
+                  w.getSettings().setJavaScriptEnabled(true);
+                  w.getSettings().setDomStorageEnabled(true);
+                  w.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                  return w;
+              }
+
+              private class Ses {
+                  @JavascriptInterface
+                  public void oku(String metin, String dil, float hiz) {
+                      tts.setLanguage(Locale.forLanguageTag(dil));
+                      tts.setSpeechRate(hiz);
+                      tts.speak(metin, TextToSpeech.QUEUE_ADD, null, "s");
+                  }
+
+                  @JavascriptInterface
+                  public void dur() {
+                      tts.stop();
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (tarayici.getVisibility() == View.VISIBLE) {
+                      if (tarayici.canGoBack()) {
+                          tarayici.goBack();
+                      } else {
+                          tarayici.setVisibility(View.GONE);
+                          tarayici.loadUrl("about:blank");
+                          tarayici.clearHistory();
+                      }
+                  } else {
+                      ana.evaluateJavascript("document.getElementById('don').hidden", gizli -> {
+                          if ("false".equals(gizli)) ana.evaluateJavascript("document.getElementById('don').click()", null);
+                          else finish();
+                      });
+                  }
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  tts.stop();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  tts.shutdown();
+                  super.onDestroy();
+              }
+          }
+          SON
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle -p proje assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SesliGazete-APK
+          path: proje/app/build/outputs/apk/debug/app-debug.apk
